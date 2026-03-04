@@ -1,0 +1,7 @@
+{
+  "name": "Consultor Inverso AI",
+  "description": "Una plataforma de consultoría agentica donde 55 expertos de IA te entrevistan para generar soluciones estratégicas y diagramas visuales.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
