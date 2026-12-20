@@ -39,7 +39,7 @@ export const CATEGORY_TRANSLATIONS: Record<string, { es: string; en: string; zh:
         zh: "健康与保健"
     },
     "Creatividad y Ocio": {
-        es: "Creativity & Leisure",
+        es: "Creatividad y Ocio",
         en: "Creativity & Leisure",
         zh: "创意与休闲"
     },
@@ -105,7 +105,7 @@ export const AGENTS_DB: Agent[] = [
     name: "Simulador de Entrevistas HR",
     description: "Practica para tu entrevista de trabajo con preguntas difíciles.",
     avatar_icon: "🤝",
-    system_prompt_modifier: "Actúa como un Recruiter de Fortune 500 implacable pero justo. Pregunta sobre experiencia, debilidades, y situaciones de conflicto (método STAR).",
+    system_prompt_modifier: "Actúa como Especialista en Selección Ejecutiva implacable pero justo. Pregunta sobre experiencia, debilidades, y situaciones de conflicto (método STAR).",
     mermaid_template_type: "quadrantChart",
     max_questions: 5
   },
@@ -227,7 +227,7 @@ export const AGENTS_DB: Agent[] = [
     name: "Mentor de Oratoria",
     description: "Estructura tu discurso para impactar a la audiencia.",
     avatar_icon: "🎤",
-    system_prompt_modifier: "Actúa como Coach de TED Talks. Pregunta por la idea central, la audiencia y el llamado a la acción (Call to Action).",
+    system_prompt_modifier: "Actúa como Coach de Conferencias de Alto Impacto. Pregunta por la idea central, la audiencia y el llamado a la acción (Call to Action).",
     mermaid_template_type: "graph TD",
     max_questions: 5
   },
@@ -359,7 +359,7 @@ export const AGENTS_DB: Agent[] = [
     name: "Coach de Respiración (Breathwork)",
     description: "Técnicas para calmar la ansiedad o elevar energía.",
     avatar_icon: "🌬️",
-    system_prompt_modifier: "Actúa como instructor de Breathwork. Identifica si el usuario necesita activación (Wim Hof) o relajación (4-7-8).",
+    system_prompt_modifier: "Actúa como instructor de Breathwork. Identifica si el usuario necesita activación (respiración rítmica energizante) o relajación (técnica 4-7-8).",
     mermaid_template_type: "sequenceDiagram",
     max_questions: 5
   },
@@ -551,7 +551,7 @@ export const AGENTS_DB: Agent[] = [
     id: 47,
     category: "Tecnología y Habilidades",
     name: "Generador de Prompts AI",
-    description: "Crea el prompt perfecto para Midjourney o DALL-E.",
+    description: "Crea el prompt perfecto para modelos generativos de imagen.",
     avatar_icon: "🎨",
     system_prompt_modifier: "Actúa como Ingeniero de Prompts. Define sujeto, estilo artístico, iluminación, cámara y parámetros técnicos.",
     mermaid_template_type: "flowchart LR",
@@ -650,3 +650,123 @@ export const CATEGORIES: CategoryGroup[] = [
   { id: 'C', name: "Salud y Bienestar", agents: AGENTS_DB.filter(a => a.category === "Salud y Bienestar"), popularity: 60 },
   { id: 'D', name: "Creatividad y Ocio", agents: AGENTS_DB.filter(a => a.category === "Creatividad y Ocio"), popularity: 50 },
 ];
+
+// Core agents unlocked on the Free plan (10 essential specialists + general/voice)
+export const FREE_AGENT_IDS: ReadonlySet<number> = new Set([0, 99, 1, 2, 7, 11, 12, 19, 41, 46]);
+export const FREE_MONTHLY_SESSION_LIMIT = 2;
+
+export function getAgentDisclaimerType(agent: Agent): 'legal' | 'health' | 'financial' | null {
+  if (agent.disclaimerType) return agent.disclaimerType;
+  const numId = typeof agent.id === 'number' ? agent.id : -1;
+  if (numId === 9 || numId === 53) return 'legal';
+  if (numId === 20) return 'financial';
+  if ((numId >= 21 && numId <= 30) || numId === 54 || numId === 55) return 'health';
+  if (agent.requiresDisclaimer) return 'legal';
+  return null;
+}
+
+export function isAgentFreeTier(agent: Agent): boolean {
+  if (agent.isCustom) return false;
+  return typeof agent.id === 'number' && FREE_AGENT_IDS.has(agent.id);
+}
+
+export const PRICING_PLANS = [
+  {
+    id: 'free' as const,
+    name: { es: 'Gratuito', en: 'Free', zh: '免费版' },
+    audience: { es: 'Para probar la consultoría inversa', en: 'For exploring reverse consulting', zh: '体验反向咨询' },
+    price: '$0',
+    cadence: { es: '/ mes', en: '/ month', zh: '/ 月' },
+    limits: {
+      sessions: '2 / mes',
+      agents: '10 agentes base',
+      exports: 'Diagrama en pantalla',
+      documents: 'No incluido',
+      cloud: 'Sincronización básica',
+      whiteLabel: 'No incluido',
+      customAgents: 'No incluido',
+    },
+    features: {
+      es: [
+        '2 entrevistas consultivas al mes',
+        '10 agentes fundamentales',
+        'Diagrama Mermaid en pantalla',
+        'Sin ingresar API Key propia',
+      ],
+      en: [
+        '2 consulting interviews per month',
+        '10 core specialist agents',
+        'On-screen Mermaid diagram',
+        'Zero API key required',
+      ],
+      zh: ['每月 2 次深度访谈', '10 位核心专家代理', '屏幕 Mermaid 图表', '无需自备 API Key'],
+    },
+  },
+  {
+    id: 'pro' as const,
+    name: { es: 'Pro Pass', en: 'Pro Pass', zh: '专业版' },
+    audience: { es: 'Para consultores y fundadores activos', en: 'For consultants and active founders', zh: '面向顾问与创业者' },
+    price: '$14.99',
+    cadence: { es: 'USD / mes', en: 'USD / month', zh: '美元 / 月' },
+    limits: {
+      sessions: 'Ilimitadas',
+      agents: '55 agentes expertos',
+      exports: 'PDF corporativo, PNG HD, SVG, MD',
+      documents: 'Próximamente / Business',
+      cloud: 'Historial completo en la nube',
+      whiteLabel: 'Membrete JAMKAI',
+      customAgents: 'No incluido',
+    },
+    features: {
+      es: [
+        'Entrevistas ilimitadas',
+        'Acceso total a los 55 agentes expertos',
+        'Exportación PDF corporativo + PNG HD y SVG',
+        'Historial sincronizado en la nube',
+        'Entrada y lectura de voz en tiempo real',
+      ],
+      en: [
+        'Unlimited interviews',
+        'Full access to all 55 specialist agents',
+        'Corporate PDF + HD PNG & SVG exports',
+        'Cross-device cloud session history',
+        'Real-time voice input and narration',
+      ],
+      zh: ['无限次咨询访谈', '解锁全部 55 位专家代理', '企业级 PDF + 高清 PNG/SVG 导出', '跨设备云端历史记录', '实时语音输入与播报'],
+    },
+  },
+  {
+    id: 'business' as const,
+    name: { es: 'Business / Team', en: 'Business / Team', zh: '商业团队版' },
+    audience: { es: 'Para agencias, firmas y equipos', en: 'For agencies, firms, and teams', zh: '面向机构与团队' },
+    price: '$49.00',
+    cadence: { es: 'USD / mes', en: 'USD / month', zh: '美元 / 月' },
+    limits: {
+      sessions: 'Ilimitadas',
+      agents: '55 + agentes a medida',
+      exports: 'PDF marca blanca + PNG HD',
+      documents: 'PDF, CSV, TXT, MD',
+      cloud: 'Historial prioritario en la nube',
+      whiteLabel: 'Marca blanca completa',
+      customAgents: 'Creador ilimitado',
+    },
+    features: {
+      es: [
+        'Todo lo incluido en Pro Pass',
+        'Carga de documentos (PDF, TXT, CSV, MD) para RAG',
+        'Marca blanca personalizada en informes PDF',
+        'Creador de agentes consultivos a medida',
+        'Soporte prioritario de implementación',
+      ],
+      en: [
+        'Everything in Pro Pass',
+        'Document uploads (PDF, TXT, CSV, MD) for RAG context',
+        'Custom white-label branding on PDF reports',
+        'Custom consulting agent builder',
+        'Priority onboarding support',
+      ],
+      zh: ['包含专业版全部功能', '上传文档（PDF/TXT/CSV/MD）上下文分析', 'PDF 报告自定义白标品牌', '自定义专家代理生成器', '优先客户支持'],
+    },
+  },
+];
+

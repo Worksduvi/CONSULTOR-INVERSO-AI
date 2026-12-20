@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#132347" />
+      <stop offset="100%" stop-color="#0B1121" />
+    </radialGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="50%" stop-color="#06b6d4" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="512" height="512" rx="96" fill="url(#bgGrad)" />
+  <rect x="16" y="16" width="480" height="480" rx="84" fill="none" stroke="#06b6d4" stroke-opacity="0.25" stroke-width="4" />
+
+  <!-- Outer Neural Ring -->
+  <circle cx="256" cy="240" r="142" fill="none" stroke="url(#cyanGrad)" stroke-width="6" stroke-opacity="0.35" stroke-dasharray="18 12" />
+
+  <!-- Neural Network Connections -->
+  <g stroke="url(#cyanGrad)" stroke-width="8" stroke-linecap="round" filter="url(#glow)">
+    <line x1="256" y1="126" x2="176" y2="196" />
+    <line x1="256" y1="126" x2="336" y2="196" />
+    <line x1="176" y1="196" x2="206" y2="296" />
+    <line x1="336" y1="196" x2="306" y2="296" />
+    <line x1="176" y1="196" x2="336" y2="196" />
+    <line x1="256" y1="126" x2="256" y2="246" />
+    <line x1="256" y1="246" x2="206" y2="296" />
+    <line x1="256" y1="246" x2="306" y2="296" />
+    <line x1="206" y1="296" x2="306" y2="296" />
+  </g>
+
+  <!-- Lightbulb / Brain Base -->
+  <rect x="218" y="340" width="76" height="16" rx="8" fill="#22d3ee" />
+  <rect x="230" y="368" width="52" height="14" rx="7" fill="#06b6d4" opacity="0.85" />
+  <path d="M242 394 L270 394" stroke="#3b82f6" stroke-width="10" stroke-linecap="round" />
+
+  <!-- Neural Nodes -->
+  <g fill="#ffffff" stroke="#22d3ee" stroke-width="6">
+    <circle cx="256" cy="126" r="18" />
+    <circle cx="176" cy="196" r="16" />
+    <circle cx="336" cy="196" r="16" />
+    <circle cx="256" cy="246" r="22" fill="#22d3ee" stroke="#ffffff" />
+    <circle cx="206" cy="296" r="15" />
+    <circle cx="306" cy="296" r="15" />
+  </g>
+</svg>

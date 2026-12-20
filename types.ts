@@ -1,5 +1,7 @@
+export type SubscriptionTier = 'free' | 'pro' | 'business';
+
 export interface Agent {
-  id: number;
+  id: number | string;
   category: string;
   name: string;
   description: string;
@@ -7,37 +9,48 @@ export interface Agent {
   system_prompt_modifier: string;
   mermaid_template_type: string;
   max_questions: number;
+  isCustom?: boolean;
+  requiresDisclaimer?: boolean;
+  disclaimerType?: 'legal' | 'health' | 'financial' | null;
 }
 
 export interface Message {
+  id?: string;
   role: 'user' | 'model';
   content: string;
   timestamp: Date;
   hasMermaid?: boolean;
+  documentName?: string;
 }
 
-export type CategoryKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'SPECIAL';
+export interface AttachedDocument {
+  name: string;
+  mimeType: string;
+  size: number;
+  kind: 'pdf' | 'text';
+  data: string; // base64 for pdf, plain UTF-8 text for txt/md/csv/json
+}
+
+export type CategoryKey = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'CUSTOM' | 'SPECIAL';
 
 export interface CategoryGroup {
   id: CategoryKey;
   name: string;
   agents: Agent[];
-  popularity: number; // 1-100, higher is more popular
+  popularity: number;
 }
 
 export type Language = 'es' | 'en' | 'zh';
 
 export interface UpdateMessage {
-    id: string;
-    text: string;
-    sender: 'user' | 'dev';
-    timestamp: Date;
+  id: string;
+  text: string;
+  sender: 'user' | 'dev';
+  timestamp: Date;
 }
 
-// --- NEW TYPES FOR ANALYTICS & POMODORO ---
-
 export interface TokenUsageRecord {
-  date: string; // ISO Date string (YYYY-MM-DD)
+  date: string;
   timestamp: number;
   promptTokens: number;
   responseTokens: number;
@@ -52,29 +65,88 @@ export interface PomodoroSession {
   completed: boolean;
 }
 
-export interface AppSettings {
-  geminiApiKey: string;
-  thirdPartyApiKey: string;
-  theme: 'dark' | 'light';
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  subscriptionTier: SubscriptionTier;
+  isPro: boolean;
   language: Language;
-  // 10 Extra Options
-  creativityLevel: number; // 0-1
-  thinkingBudget: number; // Token count
+  theme: AppSettings['theme'];
+  monthlySessionsUsed: number;
+  lastSessionMonth: string; // YYYY-MM
+  whiteLabelBrand?: string;
+}
+
+export interface ConsultationSession {
+  id: string;
+  ownerId: string;
+  agentId: string;
+  agentName: string;
+  agentCategory: string;
+  agentIcon: string;
+  mermaidType: string;
+  title: string;
+  language: Language;
+  status: 'active' | 'completed';
+  documentName?: string;
+  latestMermaid?: string;
+  messageCount: number;
+  disclaimerAccepted: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+export interface ExecutiveFinding {
+  area: string;
+  finding: string;
+  priority: 'Alta' | 'Media' | 'Baja' | 'High' | 'Medium' | 'Low';
+  recommendation: string;
+}
+
+export interface ExecutiveActionItem {
+  phase: string;
+  action: string;
+  owner: string;
+  timeframe: string;
+}
+
+export interface ExecutiveReportData {
+  executiveTitle: string;
+  executiveSummary: string;
+  keyInsights: string[];
+  findings: ExecutiveFinding[];
+  actionPlan: ExecutiveActionItem[];
+  mermaidCode: string;
+  generatedAt: string;
+  agentName: string;
+  category: string;
+  documentName?: string;
+}
+
+export interface AppSettings {
+  theme: 'dark' | 'light' | 'cyberpunk' | 'emerald' | 'sunset' | 'clasico' | 'pastel' | 'midnight';
+  language: Language;
+  creativityLevel: number;
   diagramTheme: 'default' | 'forest' | 'dark' | 'neutral';
   fontSize: 'small' | 'medium' | 'large';
   hapticFeedback: boolean;
   soundEffects: boolean;
   autoScroll: boolean;
+  autoSpeak: boolean;
   exportFormat: 'pdf' | 'png' | 'md';
   showTimestamps: boolean;
-  streamResponse: boolean;
   blackoutMode: boolean;
-  // Internal Data
+  whiteLabelBrand: string;
   updateChatHistory: UpdateMessage[];
-  tokenUsageHistory: TokenUsageRecord[]; // History of token usage
+  tokenUsageHistory: TokenUsageRecord[];
   pomodoroSettings: {
-      workTime: number; // minutes
-      breakTime: number; // minutes
+    workTime: number;
+    breakTime: number;
   };
-  pomodoroHistory: PomodoroSession[]; // History of sessions
+  pomodoroHistory: PomodoroSession[];
+  // Local fallback counter when guest is not signed in
+  localMonthlySessionsUsed: number;
+  localLastSessionMonth: string;
 }
