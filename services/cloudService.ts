@@ -80,10 +80,21 @@ export async function ensureUserProfile(
       };
     }
 
+    const safeEmail = (user.email && user.email.trim().length >= 3
+      ? user.email.trim()
+      : `${user.uid}@users.noreply`
+    ).slice(0, 254);
+
+    const safeDisplayName = (
+      user.displayName?.trim() ||
+      user.email?.split('@')[0] ||
+      'Consultor'
+    ).slice(0, 100);
+
     const newProfile = {
       uid: user.uid,
-      email: (user.email || '').slice(0, 254),
-      displayName: (user.displayName || user.email?.split('@')[0] || 'Usuario').slice(0, 100),
+      email: safeEmail,
+      displayName: safeDisplayName,
       ...(user.photoURL ? { photoURL: user.photoURL.slice(0, 500) } : {}),
       subscriptionTier: 'free',
       isPro: false,

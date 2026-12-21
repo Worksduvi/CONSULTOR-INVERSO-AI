@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, Check } from 'lucide-react';
 import { Agent, Language } from '../types';
+import { PASTEL_CARD_THEMES } from '../constants/visualAssets';
 
 interface CustomAgentModalProps {
   isOpen: boolean;
@@ -38,12 +39,14 @@ const CustomAgentModal: React.FC<CustomAgentModalProps> = ({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [mermaidType, setMermaidType] = useState('graph TD');
   const [maxQuestions, setMaxQuestions] = useState(6);
+  const [cardTheme, setCardTheme] = useState<string>('sky');
   const [requiresDisclaimer, setRequiresDisclaimer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
   const isEn = language === 'en';
+  const isZh = language === 'zh';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,10 +72,12 @@ const CustomAgentModal: React.FC<CustomAgentModalProps> = ({
         isCustom: true,
         requiresDisclaimer,
         disclaimerType: requiresDisclaimer ? 'legal' : null,
+        cardTheme,
       });
       setName('');
       setDescription('');
       setSystemPrompt('');
+      setCardTheme('sky');
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Error guardando el agente personalizado.');
@@ -99,7 +104,7 @@ const CustomAgentModal: React.FC<CustomAgentModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4 text-sm">
           <div>
-            <label className="block text-xs font-medium mb-1">{isEn ? 'Icon' : 'Icono'}</label>
+            <label className="block text-xs font-medium mb-1">{isEn ? 'Icon' : isZh ? '图标' : 'Icono'}</label>
             <div className="flex flex-wrap gap-1.5">
               {ICONS.map((ic) => (
                 <button
@@ -117,6 +122,42 @@ const CustomAgentModal: React.FC<CustomAgentModalProps> = ({
                   {ic}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1.5">
+              {isEn ? 'Card pastel background (10 presets)' : isZh ? '卡片柔和背景色（10 款预设）' : 'Color / fondo pastel de la tarjeta (10 opciones)'}
+            </label>
+            <div className="grid grid-cols-5 gap-2">
+              {PASTEL_CARD_THEMES.map((preset) => {
+                const selected = cardTheme === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => setCardTheme(preset.id)}
+                    title={preset.label[language]}
+                    className={`group flex flex-col items-center gap-1 p-1.5 rounded-xl border transition-all ${
+                      selected
+                        ? `border-cyan-500 ring-2 ${preset.ringClass} ${isLight ? 'bg-slate-100' : 'bg-slate-800/80'}`
+                        : isLight
+                          ? 'border-slate-200 hover:border-slate-400'
+                          : 'border-slate-700/80 hover:border-slate-500'
+                    }`}
+                  >
+                    <span
+                      className="w-full h-7 rounded-lg flex items-center justify-center border border-black/10"
+                      style={{ background: preset.swatchStyle }}
+                    >
+                      {selected && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                    </span>
+                    <span className="text-[10px] font-medium truncate w-full text-center">
+                      {preset.label[language]}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 

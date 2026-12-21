@@ -12,6 +12,7 @@ export interface Agent {
   isCustom?: boolean;
   requiresDisclaimer?: boolean;
   disclaimerType?: 'legal' | 'health' | 'financial' | null;
+  cardTheme?: string;
 }
 
 export interface Message {
@@ -149,4 +150,9 @@ export interface AppSettings {
   // Local fallback counter when guest is not signed in
   localMonthlySessionsUsed: number;
   localLastSessionMonth: string;
+  // Local visual preferences (kept out of Firestore)
+  showHeaderBanner?: boolean;
+  headerBannerId?: 'studio' | 'pastel' | 'midnight' | 'custom';
+  customBannerUrl?: string;
+  customAgentThemes?: Record<string, string>;
 }

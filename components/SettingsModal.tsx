@@ -1,17 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Play, Pause, RotateCcw, Download, Upload, Trash2, Send } from 'lucide-react';
-import { AppSettings, Language, UpdateMessage, PomodoroSession, SubscriptionTier } from '../types';
+import { X, Play, Pause, RotateCcw, Download, Upload, Trash2 } from 'lucide-react';
+import { AppSettings, Language, PomodoroSession, SubscriptionTier } from '../types';
 import { CLICK_SOUND_B64 } from '../constants';
+// DEV_MODE_START (eliminar antes de monetizar)
+import { DEV_MODE_TAPS_REQUIRED } from '../utils/devMode';
+// DEV_MODE_END
+
+export type SettingsTab = 'general' | 'data' | 'pomodoro' | 'legal';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  initialTab?: 'general' | 'updates' | 'data' | 'pomodoro' | 'legal';
+  initialTab?: SettingsTab;
   settings: AppSettings;
   onUpdate: (newSettings: AppSettings) => void;
   subscriptionTier: SubscriptionTier;
   onOpenPricing: () => void;
+  onResetLocalCache?: () => void;
+  // DEV_MODE_START (eliminar antes de monetizar)
+  devMode?: boolean;
+  onToggleDevMode?: (enabled: boolean) => void;
+  // DEV_MODE_END
 }
+
+const FOCUS_PRESETS = [15, 25, 45, 50];
+const BREAK_PRESETS = [5, 10, 15];
 
 const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
@@ -21,29 +34,33 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdate,
   subscriptionTier,
   onOpenPricing,
+  onResetLocalCache,
+  // DEV_MODE_START (eliminar antes de monetizar)
+  devMode = false,
+  onToggleDevMode,
+  // DEV_MODE_END
 }) => {
-  const [activeTab, setActiveTab] = useState<'general' | 'updates' | 'data' | 'pomodoro' | 'legal'>(initialTab);
-  const [updateInput, setUpdateInput] = useState('');
-  const [devClickCount, setDevClickCount] = useState(0);
-  const [isDevPanelOpen, setIsDevPanelOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // DEV_MODE_START (eliminar antes de monetizar)
+  const [devTaps, setDevTaps] = useState(0);
+  // DEV_MODE_END
 
   useEffect(() => {
-    if (isOpen) setActiveTab(initialTab);
+    if (isOpen) {
+      setActiveTab(initialTab);
+      setStatusNotice(null);
+    }
   }, [isOpen, initialTab]);
 
-  // Pomodoro state
-  const [pomoTimeLeft, setPomoTimeLeft] = useState((settings.pomodoroSettings?.workTime || 25) * 60);
+  // Pomodoro state (fully wired with configurable durations)
+  const workMinutes = settings.pomodoroSettings?.workTime || 25;
+  const breakMinutes = settings.pomodoroSettings?.breakTime || 5;
+  const [pomoTimeLeft, setPomoTimeLeft] = useState(workMinutes * 60);
   const [pomoIsActive, setPomoIsActive] = useState(false);
   const [pomoType, setPomoType] = useState<'work' | 'break'>('work');
   const pomoIntervalRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (activeTab === 'updates') {
-      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [activeTab, settings.updateChatHistory]);
 
   useEffect(() => {
     if (pomoIsActive && pomoTimeLeft > 0) {
@@ -59,26 +76,31 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
       const newSession: PomodoroSession = {
         id: Date.now().toString(),
         startTime: new Date().toISOString(),
-        durationMinutes:
-          pomoType === 'work'
-            ? settings.pomodoroSettings.workTime
-            : settings.pomodoroSettings.breakTime,
+        durationMinutes: pomoType === 'work' ? workMinutes : breakMinutes,
         type: pomoType,
         completed: true,
       };
       const newHistory = [newSession, ...(settings.pomodoroHistory || [])].slice(0, 30);
       onUpdate({ ...settings, pomodoroHistory: newHistory });
+      setStatusNotice(
+        settings.language === 'en'
+          ? 'Timer completed and logged.'
+          : settings.language === 'zh'
+            ? '专注计时已完成并记录。'
+            : 'Temporizador completado y registrado.'
+      );
     }
     return () => {
       if (pomoIntervalRef.current) clearInterval(pomoIntervalRef.current);
     };
-  }, [pomoIsActive, pomoTimeLeft, pomoType, settings, onUpdate]);
+  }, [pomoIsActive, pomoTimeLeft, pomoType, workMinutes, breakMinutes, settings, onUpdate]);
 
   if (!isOpen) return null;
 
   const isLight = settings.theme === 'light';
   const isEn = settings.language === 'en';
   const isZh = settings.language === 'zh';
+  const isBusinessUnlocked = subscriptionTier === 'business';
 
   const formatTime = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -91,7 +113,8 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleExportData = () => {
-    const blob = new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' });
+    const { customBannerUrl: _omitBanner, ...exportable } = settings;
+    const blob = new Blob([JSON.stringify(exportable, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -104,6 +127,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleImportData = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
+    event.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (e) => {
@@ -112,27 +136,59 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         if (json && typeof json === 'object') {
           const { geminiApiKey: _a, thirdPartyApiKey: _b, apiSlots: _c, ...safeJson } = json;
           onUpdate({ ...settings, ...safeJson });
-          setStatusNotice(isEn ? 'Preferences imported.' : 'Preferencias importadas correctamente.');
+          setStatusNotice(
+            isEn
+              ? 'Preferences imported.'
+              : isZh
+                ? '偏好设置已导入。'
+                : 'Preferencias importadas correctamente.'
+          );
         }
       } catch {
-        setStatusNotice(isEn ? 'Invalid JSON file.' : 'Archivo JSON inválido.');
+        setStatusNotice(isEn ? 'Invalid JSON file.' : isZh ? 'JSON 文件无效。' : 'Archivo JSON inválido.');
       }
     };
     reader.readAsText(file);
   };
 
-  const handleSendUpdateMessage = () => {
-    if (!updateInput.trim()) return;
-    const newUserMsg: UpdateMessage = {
-      id: Date.now().toString(),
-      text: updateInput.trim(),
-      sender: 'user',
-      timestamp: new Date(),
+  const handleSetPomodoroDuration = (kind: 'work' | 'break', minutes: number) => {
+    const nextPomo = {
+      workTime: kind === 'work' ? minutes : workMinutes,
+      breakTime: kind === 'break' ? minutes : breakMinutes,
     };
-    const nextHistory = [...(settings.updateChatHistory || []), newUserMsg];
-    onUpdate({ ...settings, updateChatHistory: nextHistory });
-    setUpdateInput('');
+    handleChange('pomodoroSettings', nextPomo);
+    if (pomoType === kind) {
+      setPomoIsActive(false);
+      setPomoTimeLeft(minutes * 60);
+    }
   };
+
+  // DEV_MODE_START (eliminar antes de monetizar)
+  const handleDevTriggerClick = () => {
+    if (!onToggleDevMode) return;
+    const next = devTaps + 1;
+    if (next >= DEV_MODE_TAPS_REQUIRED) {
+      const nextState = !devMode;
+      onToggleDevMode(nextState);
+      setDevTaps(0);
+      setStatusNotice(
+        nextState
+          ? isEn
+            ? 'Developer mode enabled (Business sandbox).'
+            : isZh
+              ? '开发者模式已开启（商业版测试）。'
+              : 'Modo desarrollador activado (plan Business para pruebas).'
+          : isEn
+            ? 'Developer mode disabled.'
+            : isZh
+              ? '开发者模式已关闭。'
+              : 'Modo desarrollador desactivado.'
+      );
+    } else {
+      setDevTaps(next);
+    }
+  };
+  // DEV_MODE_END
 
   const dailyMap: Record<string, number> = {};
   (settings.tokenUsageHistory || []).forEach((r) => {
@@ -141,12 +197,23 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
   const dailyData = Object.entries(dailyMap).sort().slice(-7);
   const maxTokens = Math.max(...dailyData.map(([, v]) => v), 100);
 
-  const tabs: Array<{ id: typeof activeTab; label: string }> = [
+  const tabs: Array<{ id: SettingsTab; label: string }> = [
     { id: 'general', label: isEn ? 'Preferences' : isZh ? '偏好' : 'General' },
     { id: 'data', label: isEn ? 'Usage & Data' : isZh ? '数据' : 'Uso y Datos' },
     { id: 'pomodoro', label: 'Pomodoro' },
-    { id: 'updates', label: isEn ? 'Feedback' : isZh ? '建议' : 'Feedback' },
     { id: 'legal', label: isEn ? 'Legal & IP' : isZh ? '法律与合规' : 'Legal y Cumplimiento' },
+  ];
+
+  const toggles: Array<{
+    key: 'autoSpeak' | 'blackoutMode' | 'showTimestamps' | 'soundEffects' | 'autoScroll' | 'hapticFeedback';
+    label: string;
+  }> = [
+    { key: 'autoSpeak', label: isEn ? 'Auto-read replies (Voice TTS)' : isZh ? '自动语音朗读回复' : 'Lectura automática de voz' },
+    { key: 'autoScroll', label: isEn ? 'Auto-scroll chat' : isZh ? '对话自动滚动' : 'Auto-desplazar chat' },
+    { key: 'showTimestamps', label: isEn ? 'Show timestamps' : isZh ? '显示时间' : 'Mostrar hora en mensajes' },
+    { key: 'blackoutMode', label: isEn ? 'OLED blackout button' : isZh ? 'OLED 省电按钮' : 'Modo ahorro OLED' },
+    { key: 'soundEffects', label: isEn ? 'Sound effects' : isZh ? '提示音效' : 'Efectos de sonido' },
+    { key: 'hapticFeedback', label: isEn ? 'Haptic feedback (mobile)' : isZh ? '触觉震动反馈' : 'Vibración háptica (móvil)' },
   ];
 
   return (
@@ -181,20 +248,59 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
           ))}
         </div>
 
+        {statusNotice && (
+          <div className="mx-6 mt-4 p-3 rounded-lg border border-sky-500/40 bg-sky-500/10 text-xs text-sky-500 flex items-center justify-between gap-2 shrink-0">
+            <span>{statusNotice}</span>
+            <button onClick={() => setStatusNotice(null)} className="opacity-70 hover:opacity-100" aria-label="Cerrar aviso">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* GENERAL */}
         {activeTab === 'general' && (
           <div className="flex-1 overflow-y-auto p-6 space-y-6 text-sm">
-            {/* Subscription summary (No BYOK API key fields!) */}
+            {/* DEV_MODE_START (eliminar antes de monetizar) */}
+            {devMode && (
+              <section className="p-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 flex items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-bold text-amber-500">
+                    {isEn ? 'Developer Mode Active' : isZh ? '开发者模式已开启' : 'Modo desarrollador activo'}
+                  </p>
+                  <p className={isLight ? 'text-slate-600' : 'text-slate-300'}>
+                    {isEn
+                      ? 'Local Business sandbox enabled for testing all features.'
+                      : isZh
+                        ? '已启用本地商业版权限用于测试。'
+                        : 'Acceso local tipo Business activo para probar todas las funciones y crear agentes.'}
+                  </p>
+                </div>
+                {onToggleDevMode && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleDevMode(false)}
+                    className="px-3 py-1.5 rounded-lg border border-amber-500/50 text-amber-500 font-semibold whitespace-nowrap shrink-0 hover:bg-amber-500/15"
+                  >
+                    {isEn ? 'Disable' : isZh ? '关闭' : 'Desactivar'}
+                  </button>
+                )}
+              </section>
+            )}
+            {/* DEV_MODE_END */}
+
+            {/* Subscription summary */}
             <section className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
               <div>
                 <p className="font-semibold">
-                  {isEn ? 'Managed Server AI' : 'IA gestionada en servidor'} ·{' '}
+                  {isEn ? 'Managed Server AI' : isZh ? '服务器托管 AI' : 'IA gestionada en servidor'} ·{' '}
                   <span className="text-sky-500 uppercase">{subscriptionTier}</span>
                 </p>
                 <p className={`text-xs mt-0.5 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
                   {isEn
                     ? 'No personal API keys are needed to run consultations.'
-                    : 'No necesitas ingresar ni administrar claves API personales.'}
+                    : isZh
+                      ? '无需配置个人 API 密钥即可开始咨询。'
+                      : 'No necesitas ingresar ni administrar claves API personales.'}
                 </p>
               </div>
               <button
@@ -204,7 +310,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white whitespace-nowrap shrink-0"
               >
-                {isEn ? 'Manage plan' : 'Ver planes'}
+                {isEn ? 'Manage plan' : isZh ? '查看套餐' : 'Ver planes'}
               </button>
             </section>
 
@@ -215,9 +321,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
               <div className="flex gap-2">
                 {([
-                  { code: 'es', label: 'Español' },
-                  { code: 'en', label: 'English' },
-                  { code: 'zh', label: '中文' },
+                  { code: 'es', label: '🇪🇸 Español' },
+                  { code: 'en', label: '🇺🇸 English' },
+                  { code: 'zh', label: '🇨🇳 中文' },
                 ] as const).map((lang) => (
                   <button
                     key={lang.code}
@@ -239,7 +345,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* 8 Themes */}
             <section className="space-y-2">
               <label className="text-xs font-semibold text-slate-500">
-                {isEn ? 'Visual Theme (8 modes)' : 'Tema Visual (8 modos)'}
+                {isEn ? 'Visual Theme (8 modes)' : isZh ? '视觉主题（8 种）' : 'Tema Visual (8 modos)'}
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {[
@@ -273,9 +379,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
             <section className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-semibold text-slate-500">
-                  {isEn ? 'White-Label PDF Letterhead (Business)' : 'Marca blanca en PDF (Plan Business)'}
+                  {isEn ? 'White-Label PDF Letterhead (Business)' : isZh ? 'PDF 白标抬头（商业版）' : 'Marca blanca en PDF (Plan Business)'}
                 </label>
-                {subscriptionTier !== 'business' && (
+                {!isBusinessUnlocked && (
                   <button
                     onClick={() => {
                       onClose();
@@ -283,37 +389,32 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                     }}
                     className="text-xs text-sky-500 hover:underline"
                   >
-                    {isEn ? 'Upgrade' : 'Desbloquear'}
+                    {isEn ? 'Upgrade' : isZh ? '升级解锁' : 'Desbloquear'}
                   </button>
                 )}
               </div>
               <input
                 type="text"
                 maxLength={120}
-                disabled={subscriptionTier !== 'business'}
+                disabled={!isBusinessUnlocked}
                 value={settings.whiteLabelBrand || ''}
                 onChange={(e) => handleChange('whiteLabelBrand', e.target.value)}
-                placeholder={isEn ? 'Your Consulting Firm Name' : 'Nombre de tu firma consultora'}
+                placeholder={isEn ? 'Your Consulting Firm Name' : isZh ? '您的咨询公司名称' : 'Nombre de tu firma consultora'}
                 className={`w-full px-3 py-2 rounded-lg border text-sm outline-none disabled:opacity-50 ${
                   isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
                 }`}
               />
             </section>
 
-            {/* Toggles */}
+            {/* Functional toggles */}
             <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {[
-                { key: 'autoSpeak' as const, label: isEn ? 'Auto-read replies (Voice TTS)' : 'Lectura automática de voz' },
-                { key: 'blackoutMode' as const, label: isEn ? 'OLED Blackout Toggle' : 'Modo Ahorro OLED' },
-                { key: 'showTimestamps' as const, label: isEn ? 'Show Timestamps' : 'Mostrar hora' },
-                { key: 'soundEffects' as const, label: isEn ? 'Sound Feedback' : 'Efectos de sonido' },
-              ].map((item) => (
+              {toggles.map((item) => (
                 <button
                   key={item.key}
                   type="button"
                   onClick={() => handleChange(item.key, !settings[item.key])}
                   className={`p-3 rounded-lg border flex items-center justify-between text-xs font-medium transition-colors ${
-                    isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-slate-800'
+                    isLight ? 'bg-slate-50 border-slate-200 hover:border-slate-300' : 'bg-slate-950/50 border-slate-800 hover:border-slate-700'
                   }`}
                 >
                   <span>{item.label}</span>
@@ -322,6 +423,18 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   </span>
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => handleChange('showHeaderBanner', settings.showHeaderBanner === false)}
+                className={`p-3 rounded-lg border flex items-center justify-between text-xs font-medium transition-colors ${
+                  isLight ? 'bg-slate-50 border-slate-200 hover:border-slate-300' : 'bg-slate-950/50 border-slate-800 hover:border-slate-700'
+                }`}
+              >
+                <span>{isEn ? 'Show header banner' : isZh ? '显示顶部横幅' : 'Mostrar portada superior'}</span>
+                <span className={settings.showHeaderBanner !== false ? 'text-emerald-500 font-semibold' : 'text-slate-500'}>
+                  {settings.showHeaderBanner !== false ? 'ON' : 'OFF'}
+                </span>
+              </button>
             </section>
           </div>
         )}
@@ -329,21 +442,15 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* DATA & USAGE */}
         {activeTab === 'data' && (
           <div className="flex-1 overflow-y-auto p-6 space-y-6 text-sm">
-            {statusNotice && (
-              <div className="p-3 rounded-lg border border-sky-500/40 text-xs text-sky-400">
-                {statusNotice}
-              </div>
-            )}
-
             <section className="grid grid-cols-2 gap-4">
               <div className={`p-4 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-slate-800'}`}>
-                <div className="text-xs text-slate-500 mb-1">Tokens (30d)</div>
+                <div className="text-xs text-slate-500 mb-1">Tokens</div>
                 <div className="text-2xl font-bold tabular-nums text-sky-500">
                   {(settings.tokenUsageHistory || []).reduce((acc, c) => acc + c.totalTokens, 0).toLocaleString()}
                 </div>
               </div>
               <div className={`p-4 rounded-xl border ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-slate-800'}`}>
-                <div className="text-xs text-slate-500 mb-1">{isEn ? 'Output Ratio' : 'Ratio Salida'}</div>
+                <div className="text-xs text-slate-500 mb-1">{isEn ? 'Output Ratio' : isZh ? '输出占比' : 'Ratio Salida'}</div>
                 <div className="text-2xl font-bold tabular-nums">
                   {settings.tokenUsageHistory?.length > 0
                     ? Math.round(
@@ -359,7 +466,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <section className="space-y-2">
               <h3 className="text-xs font-semibold text-slate-500">
-                {isEn ? 'Token Usage (Last 7 Active Days)' : 'Consumo de Tokens (Últimos 7 días)'}
+                {isEn ? 'Token Usage (Last 7 Active Days)' : isZh ? 'Token 使用（最近 7 个活跃日）' : 'Consumo de Tokens (Últimos 7 días activos)'}
               </h3>
               {dailyData.length > 0 ? (
                 <div className={`h-40 rounded-xl border p-4 flex items-end gap-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/50 border-slate-800'}`}>
@@ -376,7 +483,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               ) : (
                 <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-700 rounded-xl">
-                  {isEn ? 'No session usage recorded yet.' : 'Aún no hay consumo registrado.'}
+                  {isEn ? 'No session usage recorded yet.' : isZh ? '暂无会话记录。' : 'Aún no hay consumo registrado.'}
                 </div>
               )}
             </section>
@@ -387,23 +494,30 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white"
               >
                 <Download className="w-4 h-4" />
-                {isEn ? 'Export Preferences' : 'Exportar Preferencias'}
+                {isEn ? 'Export Preferences' : isZh ? '导出偏好' : 'Exportar Preferencias'}
               </button>
               <label className={`flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold border cursor-pointer ${isLight ? 'border-slate-300 hover:bg-slate-100' : 'border-slate-700 hover:bg-slate-800'}`}>
                 <Upload className="w-4 h-4" />
-                {isEn ? 'Import JSON' : 'Importar JSON'}
+                {isEn ? 'Import JSON' : isZh ? '导入 JSON' : 'Importar JSON'}
                 <input type="file" accept=".json" onChange={handleImportData} className="hidden" />
               </label>
               <button
                 onClick={() => {
-                  localStorage.removeItem('appSettings');
-                  indexedDB.deleteDatabase('ConsultorInversoDB');
-                  setStatusNotice(isEn ? 'Local cache cleared.' : 'Caché local limpiada correctamente.');
+                  try {
+                    localStorage.removeItem('appSettings');
+                    indexedDB.deleteDatabase('ConsultorInversoDB');
+                  } catch {
+                    // Ignore restricted storage errors
+                  }
+                  onResetLocalCache?.();
+                  setStatusNotice(
+                    isEn ? 'Local cache cleared.' : isZh ? '本地缓存已清理。' : 'Caché local limpiada correctamente.'
+                  );
                 }}
                 className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-xs font-semibold border border-red-500/40 text-red-400 hover:bg-red-950/30"
               >
                 <Trash2 className="w-4 h-4" />
-                {isEn ? 'Clear Local Cache' : 'Limpiar Caché Local'}
+                {isEn ? 'Clear Local Cache' : isZh ? '清理本地缓存' : 'Limpiar Caché Local'}
               </button>
             </section>
           </div>
@@ -412,7 +526,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* POMODORO */}
         {activeTab === 'pomodoro' && (
           <div className="flex-1 overflow-y-auto p-6 space-y-6 flex flex-col items-center">
-            <div className="text-6xl font-bold font-mono tabular-nums tracking-tight pt-6">
+            <div className="text-6xl font-bold font-mono tabular-nums tracking-tight pt-4">
               {formatTime(pomoTimeLeft)}
             </div>
             <div className="flex gap-3">
@@ -428,11 +542,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 onClick={() => {
                   setPomoIsActive(false);
-                  setPomoTimeLeft(
-                    (pomoType === 'work'
-                      ? settings.pomodoroSettings.workTime
-                      : settings.pomodoroSettings.breakTime) * 60
-                  );
+                  setPomoTimeLeft((pomoType === 'work' ? workMinutes : breakMinutes) * 60);
                 }}
                 className={`w-14 h-14 rounded-full flex items-center justify-center border ${
                   isLight ? 'border-slate-300 text-slate-700' : 'border-slate-700 text-slate-300'
@@ -449,11 +559,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => {
                     setPomoType(mode);
                     setPomoIsActive(false);
-                    setPomoTimeLeft(
-                      (mode === 'work'
-                        ? settings.pomodoroSettings.workTime
-                        : settings.pomodoroSettings.breakTime) * 60
-                    );
+                    setPomoTimeLeft((mode === 'work' ? workMinutes : breakMinutes) * 60);
                   }}
                   className={`px-5 py-1.5 rounded-md text-xs font-semibold ${
                     pomoType === mode
@@ -461,52 +567,67 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                       : 'text-slate-500 hover:text-slate-300'
                   }`}
                 >
-                  {mode === 'work' ? (isEn ? 'Focus' : 'Enfoque') : isEn ? 'Break' : 'Descanso'}
+                  {mode === 'work'
+                    ? isEn ? 'Focus' : isZh ? '专注' : 'Enfoque'
+                    : isEn ? 'Break' : isZh ? '休息' : 'Descanso'}
                 </button>
               ))}
             </div>
-          </div>
-        )}
 
-        {/* FEEDBACK */}
-        {activeTab === 'updates' && (
-          <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-6 space-y-3">
-              {(!settings.updateChatHistory || settings.updateChatHistory.length === 0) && (
-                <p className="text-sm text-slate-500 text-center py-8">
-                  {isEn
-                    ? 'Leave notes or feature requests for your next product sprint.'
-                    : 'Anota mejoras, ideas de nuevos agentes o incidencias aquí.'}
-                </p>
-              )}
-              {(settings.updateChatHistory || []).map((m) => (
-                <div key={m.id} className="flex justify-end">
-                  <div className="max-w-[85%] rounded-xl px-4 py-2.5 text-sm bg-sky-700 text-white">
-                    {m.text}
-                  </div>
+            <div className="w-full max-w-sm grid grid-cols-2 gap-4 pt-2 text-xs">
+              <div className="space-y-1.5">
+                <span className="text-slate-500 font-semibold">{isEn ? 'Focus (min)' : isZh ? '专注（分钟）' : 'Enfoque (min)'}</span>
+                <div className="flex gap-1.5">
+                  {FOCUS_PRESETS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleSetPomodoroDuration('work', m)}
+                      className={`flex-1 py-1.5 rounded-md border font-mono ${
+                        workMinutes === m
+                          ? 'bg-sky-600 border-sky-500 text-white'
+                          : isLight
+                            ? 'border-slate-300 text-slate-700'
+                            : 'border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
                 </div>
-              ))}
-              <div ref={chatEndRef} />
+              </div>
+              <div className="space-y-1.5">
+                <span className="text-slate-500 font-semibold">{isEn ? 'Break (min)' : isZh ? '休息（分钟）' : 'Descanso (min)'}</span>
+                <div className="flex gap-1.5">
+                  {BREAK_PRESETS.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => handleSetPomodoroDuration('break', m)}
+                      className={`flex-1 py-1.5 rounded-md border font-mono ${
+                        breakMinutes === m
+                          ? 'bg-sky-600 border-sky-500 text-white'
+                          : isLight
+                            ? 'border-slate-300 text-slate-700'
+                            : 'border-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-            <div className={`p-4 border-t flex gap-2 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-              <input
-                type="text"
-                value={updateInput}
-                onChange={(e) => setUpdateInput(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSendUpdateMessage()}
-                placeholder={isEn ? 'Write a suggestion...' : 'Escribe tu sugerencia...'}
-                className={`flex-1 px-3 py-2 text-sm rounded-lg border outline-none ${
-                  isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'
-                }`}
-              />
-              <button
-                onClick={handleSendUpdateMessage}
-                className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white"
-                aria-label="Enviar"
-              >
-                <Send className="w-4 h-4" />
-              </button>
-            </div>
+
+            {(settings.pomodoroHistory || []).length > 0 && (
+              <div className="w-full max-w-sm text-xs text-slate-500 text-center pt-1 tabular-nums">
+                {isEn
+                  ? `${settings.pomodoroHistory.length} completed sessions saved`
+                  : isZh
+                    ? `已完成 ${settings.pomodoroHistory.length} 次专注`
+                    : `${settings.pomodoroHistory.length} sesiones completadas guardadas`}
+              </div>
+            )}
           </div>
         )}
 
@@ -562,57 +683,27 @@ const SettingsModal: React.FC<SettingsModalProps> = ({
                   : 'Cualquier respuesta inexacta, insegura o inapropiada puede denunciarse mediante el botón "Denunciar" disponible en cada mensaje del consultor para revisión de moderación. Los diagramas visuales utilizan Mermaid.js bajo licencia abierta MIT (apta para uso comercial).'}
               </p>
             </section>
-
-            <p
-              onClick={() => {
-                const next = devClickCount + 1;
-                setDevClickCount(next);
-                if (next >= 8) {
-                  setIsDevPanelOpen(true);
-                  setDevClickCount(0);
-                }
-              }}
-              className="text-center opacity-50 cursor-pointer select-none pt-2"
-            >
-              Consultor Inverso AI · Server-Side AI Proxy · Web SaaS Billing Ready
-            </p>
           </div>
         )}
 
-        {isDevPanelOpen && (
-          <div className="absolute inset-0 bg-slate-950/95 p-6 flex flex-col justify-between text-slate-200 text-xs font-mono">
-            <div className="space-y-4">
-              <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-                <span className="font-semibold text-sm">JAMKAI Technical Summary</span>
-                <button onClick={() => setIsDevPanelOpen(false)} className="p-1"><X className="w-4 h-4" /></button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-lg border border-slate-800">
-                  <div className="text-slate-400">AI Architecture</div>
-                  <div className="mt-1">Server Proxy (/api/chat)</div>
-                </div>
-                <div className="p-3 rounded-lg border border-slate-800">
-                  <div className="text-slate-400">Billing Channel</div>
-                  <div className="mt-1">Web SaaS MoR (Stripe / LS)</div>
-                </div>
-                <div className="p-3 rounded-lg border border-slate-800">
-                  <div className="text-slate-400">Persistence</div>
-                  <div className="mt-1">Firebase Auth + Firestore</div>
-                </div>
-                <div className="p-3 rounded-lg border border-slate-800">
-                  <div className="text-slate-400">Exports</div>
-                  <div className="mt-1">Corporate PDF / 3x PNG / SVG</div>
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => setIsDevPanelOpen(false)}
-              className="w-full py-2 rounded-lg bg-sky-600 text-white font-semibold"
-            >
-              Cerrar
-            </button>
-          </div>
-        )}
+        {/* DEV_MODE_START — Botón discreto gris (10 pulsaciones para activar/desactivar). Eliminar antes de monetizar. */}
+        <div
+          className={`px-6 py-2 border-t flex items-center justify-end shrink-0 ${
+            isLight ? 'border-slate-100 bg-white' : 'border-slate-800/60 bg-slate-900'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={handleDevTriggerClick}
+            aria-label="v1"
+            className={`w-3 h-3 rounded-full transition-opacity focus:outline-none ${
+              devMode
+                ? 'bg-slate-400 opacity-70'
+                : 'bg-slate-500 opacity-20 hover:opacity-35'
+            }`}
+          />
+        </div>
+        {/* DEV_MODE_END */}
       </div>
     </div>
   );

@@ -20,6 +20,12 @@ import {
   Loader2,
   Trash2,
   SlidersHorizontal,
+  Globe,
+  Sun,
+  Copy,
+  Check,
+  AlertTriangle,
+  Settings,
 } from 'lucide-react';
 import {
   Agent,
@@ -75,6 +81,22 @@ import CustomAgentModal from './components/CustomAgentModal';
 import HistoryDrawer from './components/HistoryDrawer';
 import PWAInstallButton from './components/PWAInstallButton';
 import OfflineIndicator from './components/OfflineIndicator';
+import BrandLogo from './components/BrandLogo';
+import HeaderBanner from './components/HeaderBanner';
+import HeroSlideshow from './components/HeroSlideshow';
+import SwitchDock from './components/SwitchDock';
+import FloatingAssistant from './components/FloatingAssistant';
+import { getAgentPastelTheme, getPastelThemeById } from './constants/visualAssets';
+import type { SettingsTab } from './components/SettingsModal';
+// DEV_MODE_START (eliminar antes de monetizar)
+import {
+  isDevModeEnabled,
+  setDevModeEnabled,
+  loadDevLocalAgents,
+  saveDevLocalAgent,
+  deleteDevLocalAgent,
+} from './utils/devMode';
+// DEV_MODE_END
 
 const CURRENT_MONTH = () => new Date().toISOString().slice(0, 7);
 const ADMIN_EMAIL = 'worksduvi@gmail.com';
@@ -99,7 +121,16 @@ const DEFAULT_SETTINGS: AppSettings = {
   pomodoroHistory: [],
   localMonthlySessionsUsed: 0,
   localLastSessionMonth: CURRENT_MONTH(),
+  showHeaderBanner: true,
+  headerBannerId: 'studio',
+  customAgentThemes: {},
 };
+
+const LANGUAGE_OPTIONS: { code: Language; flag: string; label: string }[] = [
+  { code: 'zh', flag: '🇨🇳', label: '中文' },
+  { code: 'en', flag: '🇺🇸', label: 'English' },
+  { code: 'es', flag: '🇪🇸', label: 'Español' },
+];
 
 const THEME_SHELL: Record<AppSettings['theme'], string> = {
   dark: 'bg-[#0B1121] text-slate-100',
@@ -215,6 +246,9 @@ const App: React.FC = () => {
   const [authReady, setAuthReady] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<{ code: string; message: string } | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [isLangMenuOpen, setIsLangMenuOpen] = useState(false);
 
   // Active consulting session
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
@@ -234,7 +268,7 @@ const App: React.FC = () => {
 
   // Modals & drawers
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'updates' | 'data' | 'pomodoro' | 'legal'>('general');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('general');
   const [isPricingOpen, setIsPricingOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isCustomAgentOpen, setIsCustomAgentOpen] = useState(false);
@@ -249,13 +283,25 @@ const App: React.FC = () => {
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [customAgents, setCustomAgents] = useState<Agent[]>([]);
 
+  // DEV_MODE_START (eliminar antes de monetizar)
+  const [devMode, setDevMode] = useState<boolean>(() => isDevModeEnabled());
+  const [devLocalAgents, setDevLocalAgents] = useState<Agent[]>(() =>
+    isDevModeEnabled() ? loadDevLocalAgents() : []
+  );
+  // DEV_MODE_END
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const catalogRef = useRef<HTMLDivElement>(null);
+  const langMenuRef = useRef<HTMLDivElement>(null);
 
   const isLight = settings.theme === 'light';
   const t = UI_COPY[settings.language];
-  const currentTier: SubscriptionTier = userProfile?.subscriptionTier || 'free';
+  const accountTier: SubscriptionTier = userProfile?.subscriptionTier || 'free';
+  // DEV_MODE_START (eliminar antes de monetizar)
+  const currentTier: SubscriptionTier = devMode ? 'business' : accountTier;
+  const visibleCustomAgents = devMode ? [...devLocalAgents, ...customAgents] : customAgents;
+  // DEV_MODE_END
   const isAdmin = Boolean(
     userProfile?.email?.toLowerCase() === ADMIN_EMAIL && auth.currentUser?.emailVerified
   );
@@ -296,6 +342,18 @@ const App: React.FC = () => {
       root.classList.add('dark');
     }
   }, [settings.theme]);
+
+  // Close language dropdown on outside click
+  useEffect(() => {
+    if (!isLangMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setIsLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [isLangMenuOpen]);
 
   // Load persisted local preferences
   useEffect(() => {
@@ -339,8 +397,12 @@ const App: React.FC = () => {
           // Load custom agents
           const agents = await listCustomAgents(firebaseUser.uid).catch(() => []);
           setCustomAgents(agents);
-        } catch (err) {
+        } catch (err: any) {
           console.error('Auth profile sync error:', err);
+          setAuthError({
+            code: err?.code || 'firestore/profile-sync-failed',
+            message: err?.message || 'Error al sincronizar el perfil en Firestore.',
+          });
         }
       } else {
         setUserProfile(null);
@@ -372,9 +434,21 @@ const App: React.FC = () => {
 
   const handleUpdateSettings = (next: AppSettings) => {
     setSettings(next);
-    localStorage.setItem('appSettings', JSON.stringify(next));
+    // Persist full settings (including custom banner Data URL) in IndexedDB,
+    // and strip large customBannerUrl before writing to localStorage to avoid quota errors.
+    try {
+      const { customBannerUrl: _ignored, ...lightweight } = next;
+      localStorage.setItem('appSettings', JSON.stringify(lightweight));
+    } catch {
+      // Ignore storage quota restrictions on restricted iframes
+    }
     saveToIndexedDB('appSettings', next).catch(() => {});
-    if (userProfile) {
+    if (
+      userProfile &&
+      (next.language !== settings.language ||
+        next.theme !== settings.theme ||
+        next.whiteLabelBrand !== settings.whiteLabelBrand)
+    ) {
       updateUserPreferences(userProfile.uid, {
         language: next.language,
         theme: next.theme,
@@ -396,12 +470,21 @@ const App: React.FC = () => {
 
   const handleSignIn = async () => {
     setIsSigningIn(true);
+    setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
-      showToast(settings.language === 'en' ? 'Signed in and cloud sync enabled.' : 'Sesión iniciada. Sincronización en la nube activa.');
+      showToast(
+        settings.language === 'en'
+          ? 'Signed in and cloud sync enabled.'
+          : settings.language === 'zh'
+            ? '已登录并开启云端同步。'
+            : 'Sesión iniciada. Sincronización en la nube activa.'
+      );
     } catch (err: any) {
-      if (err?.code !== 'auth/popup-closed-by-user') {
-        showToast(err?.message || 'No se pudo iniciar sesión.');
+      const code = String(err?.code || 'auth/unknown-error');
+      const message = String(err?.message || 'No se pudo iniciar sesión con Google.');
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setAuthError({ code, message });
       }
     } finally {
       setIsSigningIn(false);
@@ -724,20 +807,97 @@ const App: React.FC = () => {
     }
   };
 
+  // DEV_MODE_START (eliminar antes de monetizar)
+  const handleToggleDevMode = (enabled: boolean) => {
+    setDevMode(enabled);
+    setDevModeEnabled(enabled);
+    setDevLocalAgents(enabled ? loadDevLocalAgents() : []);
+    showToast(
+      enabled
+        ? settings.language === 'en'
+          ? 'Developer mode active: Business sandbox enabled.'
+          : settings.language === 'zh'
+            ? '开发者模式已开启：商业版测试权限。'
+            : 'Modo desarrollador activo: acceso completo tipo Business.'
+        : settings.language === 'en'
+          ? 'Developer mode disabled.'
+          : settings.language === 'zh'
+            ? '开发者模式已关闭。'
+            : 'Modo desarrollador desactivado.'
+    );
+  };
+  // DEV_MODE_END
+
   const handleSaveCustomAgent = async (agentDraft: Omit<Agent, 'id'>) => {
+    const chosenTheme = agentDraft.cardTheme || 'sky';
+
+    // DEV_MODE_START (eliminar antes de monetizar)
+    if (devMode && !userProfile) {
+      const localSaved = saveDevLocalAgent({ ...agentDraft, cardTheme: chosenTheme });
+      setDevLocalAgents((prev) => [localSaved, ...prev]);
+      handleUpdateSettings({
+        ...settings,
+        customAgentThemes: {
+          ...(settings.customAgentThemes || {}),
+          [String(localSaved.id)]: chosenTheme,
+        },
+      });
+      showToast(
+        settings.language === 'en'
+          ? 'Local dev agent created.'
+          : settings.language === 'zh'
+            ? '本地测试专家已创建。'
+            : 'Agente local de prueba creado (Modo desarrollador).'
+      );
+      return;
+    }
+    // DEV_MODE_END
+
     if (!userProfile) {
       handleSignIn();
       return;
     }
     const saved = await saveCustomAgent(userProfile.uid, agentDraft);
-    setCustomAgents((prev) => [saved, ...prev]);
-    showToast(settings.language === 'en' ? 'Custom agent saved.' : 'Agente personalizado guardado.');
+    const savedWithTheme = { ...saved, cardTheme: chosenTheme };
+    setCustomAgents((prev) => [savedWithTheme, ...prev]);
+    handleUpdateSettings({
+      ...settings,
+      customAgentThemes: {
+        ...(settings.customAgentThemes || {}),
+        [String(saved.id)]: chosenTheme,
+      },
+    });
+    showToast(
+      settings.language === 'en'
+        ? 'Custom agent saved.'
+        : settings.language === 'zh'
+          ? '自定义专家已保存。'
+          : 'Agente personalizado guardado.'
+    );
   };
 
   const handleDeleteCustomAgent = async (agentId: string) => {
+    // DEV_MODE_START (eliminar antes de monetizar)
+    if (agentId.startsWith('dev_')) {
+      deleteDevLocalAgent(agentId);
+      setDevLocalAgents((prev) => prev.filter((a) => String(a.id) !== agentId));
+      if (settings.customAgentThemes?.[agentId]) {
+        const nextThemes = { ...settings.customAgentThemes };
+        delete nextThemes[agentId];
+        handleUpdateSettings({ ...settings, customAgentThemes: nextThemes });
+      }
+      return;
+    }
+    // DEV_MODE_END
+
     if (!userProfile) return;
     await deleteCustomAgent(userProfile.uid, agentId);
     setCustomAgents((prev) => prev.filter((a) => String(a.id) !== agentId));
+    if (settings.customAgentThemes?.[agentId]) {
+      const nextThemes = { ...settings.customAgentThemes };
+      delete nextThemes[agentId];
+      handleUpdateSettings({ ...settings, customAgentThemes: nextThemes });
+    }
   };
 
   const handleAdminSwitchTier = async (tier: SubscriptionTier) => {
@@ -783,7 +943,7 @@ const App: React.FC = () => {
 
       {/* Toast notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-[110] max-w-sm px-4 py-3 rounded-lg border border-sky-500/40 bg-slate-900 text-slate-100 text-xs font-medium shadow-xl animate-slide-up">
+        <div className="fixed top-20 right-4 z-[110] max-w-sm px-4 py-3 rounded-lg border border-sky-500/40 bg-slate-900 text-slate-100 text-xs font-medium shadow-xl animate-slide-up">
           {toast}
         </div>
       )}
@@ -799,7 +959,7 @@ const App: React.FC = () => {
         </button>
       )}
 
-      {/* TOP BAR CONTRACT: 3 clean zones on desktop */}
+      {/* TOP BAR CONTRACT: Brand + clean nav (Legal only in footer) + Language globe, Dark toggle, Sign In */}
       {!selectedAgent && (
         <header
           className={`sticky top-0 z-40 border-b backdrop-blur-md ${
@@ -808,16 +968,17 @@ const App: React.FC = () => {
               : 'bg-slate-950/85 border-slate-800/80'
           }`}
         >
-          <div className="max-w-7xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-8">
-            {/* Zone 1: Single-line brand wordmark */}
+          <div className="max-w-7xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-4 md:gap-8">
+            {/* Zone 1: Dynamic App Logo + single-line brand wordmark */}
             <button
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-              className="text-lg font-bold tracking-tight whitespace-nowrap shrink-0"
+              className="group inline-flex items-center gap-2.5 text-lg font-bold tracking-tight whitespace-nowrap shrink-0"
             >
-              {t.brand}
+              <BrandLogo size={36} />
+              <span className="group-hover:text-cyan-400 transition-colors">{t.brand}</span>
             </button>
 
-            {/* Zone 2: 4 concise single-line nav links */}
+            {/* Zone 2: Minimal nav (History & Plans moved to SwitchDock/Footer) */}
             <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
               <button
                 onClick={() => catalogRef.current?.scrollIntoView({ behavior: 'smooth' })}
@@ -827,34 +988,94 @@ const App: React.FC = () => {
               >
                 {t.navAgents}
               </button>
-              <button
-                onClick={() => setIsHistoryOpen(true)}
-                className={`hover:underline underline-offset-4 whitespace-nowrap shrink-0 ${
-                  isLight ? 'text-slate-600 hover:text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {t.navHistory}
-              </button>
-              <button
-                onClick={() => setIsPricingOpen(true)}
-                className={`hover:underline underline-offset-4 whitespace-nowrap shrink-0 ${
-                  isLight ? 'text-slate-600 hover:text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {t.navPricing}
-              </button>
-              <button
-                onClick={() => openSettingsTab('legal')}
-                className={`hover:underline underline-offset-4 whitespace-nowrap shrink-0 ${
-                  isLight ? 'text-slate-600 hover:text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {t.navLegal}
-              </button>
             </nav>
 
-            {/* Zone 3: 1 primary action */}
+            {/* Zone 3: Language Globe + Dark Mode Toggle + Settings Gear + Sign In */}
             <div className="flex items-center gap-2 shrink-0">
+              {/* Language Globe Dropdown */}
+              <div ref={langMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setIsLangMenuOpen((v) => !v)}
+                  aria-label="Seleccionar idioma"
+                  title="Idioma / Language / 语言"
+                  className={`p-2 rounded-lg border transition-colors shrink-0 ${
+                    isLight
+                      ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                      : 'border-slate-700 text-slate-200 hover:border-cyan-400 hover:text-cyan-300'
+                  }`}
+                >
+                  <Globe className="w-4 h-4" />
+                </button>
+                {isLangMenuOpen && (
+                  <div
+                    className={`absolute right-0 mt-2 w-36 rounded-xl border shadow-xl overflow-hidden z-50 ${
+                      isLight
+                        ? 'bg-white border-slate-200 text-slate-800'
+                        : 'bg-slate-900 border-slate-700 text-slate-100'
+                    }`}
+                  >
+                    {LANGUAGE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        onClick={() => {
+                          handleUpdateSettings({ ...settings, language: opt.code });
+                          setIsLangMenuOpen(false);
+                        }}
+                        className={`w-full px-3 py-2 text-xs font-medium flex items-center gap-2.5 text-left transition-colors ${
+                          settings.language === opt.code
+                            ? isLight
+                              ? 'bg-cyan-50 text-cyan-800 font-semibold'
+                              : 'bg-cyan-950/60 text-cyan-300 font-semibold'
+                            : isLight
+                              ? 'hover:bg-slate-100'
+                              : 'hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="text-base leading-none">{opt.flag}</span>
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Dark / Light Mode Toggle */}
+              <button
+                type="button"
+                onClick={() =>
+                  handleUpdateSettings({
+                    ...settings,
+                    theme: isLight ? 'dark' : 'light',
+                  })
+                }
+                aria-label={isLight ? 'Activar modo oscuro' : 'Activar modo claro'}
+                title={isLight ? 'Modo oscuro' : 'Modo claro'}
+                className={`p-2 rounded-lg border transition-colors shrink-0 ${
+                  isLight
+                    ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'border-slate-700 text-amber-300 hover:border-cyan-400 hover:text-amber-200'
+                }`}
+              >
+                {isLight ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+              </button>
+
+              {/* Settings Gear Button */}
+              <button
+                type="button"
+                onClick={() => openSettingsTab('general')}
+                aria-label={settings.language === 'en' ? 'Settings' : settings.language === 'zh' ? '设置' : 'Ajustes'}
+                title={settings.language === 'en' ? 'Settings' : settings.language === 'zh' ? '设置' : 'Ajustes'}
+                className={`p-2 rounded-lg border transition-colors shrink-0 ${
+                  isLight
+                    ? 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                    : 'border-slate-700 text-slate-200 hover:border-cyan-400 hover:text-cyan-300'
+                }`}
+              >
+                <Settings className="w-4 h-4" />
+              </button>
+
               {userProfile ? (
                 <button
                   onClick={() => openSettingsTab('general')}
@@ -1130,7 +1351,47 @@ const App: React.FC = () => {
         </div>
       ) : (
         /* HOME / CATALOG VIEW */
-        <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 md:px-8 py-10 md:py-14 space-y-12">
+        <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 md:px-8 pt-6 pb-28 md:pt-8 md:pb-32 space-y-10">
+          {/* Rectangular customizable Header Banner */}
+          <HeaderBanner
+            language={settings.language}
+            isLight={isLight}
+            visible={settings.showHeaderBanner !== false}
+            selectedId={settings.headerBannerId || 'studio'}
+            customImageUrl={settings.customBannerUrl}
+            onToggleVisible={() =>
+              handleUpdateSettings({
+                ...settings,
+                showHeaderBanner: settings.showHeaderBanner === false,
+              })
+            }
+            onSelectPreset={(id) =>
+              handleUpdateSettings({
+                ...settings,
+                headerBannerId: id,
+                showHeaderBanner: true,
+              })
+            }
+            onUploadCustom={(dataUrl) =>
+              handleUpdateSettings({
+                ...settings,
+                headerBannerId: 'custom',
+                customBannerUrl: dataUrl,
+                showHeaderBanner: true,
+              })
+            }
+          />
+
+          {/* Auto-playing hyper-realistic pastel Slideshow BEFORE hero headline */}
+          <HeroSlideshow
+            language={settings.language}
+            isLight={isLight}
+            onExploreAgent={(agentId) => {
+              const found = AGENTS_DB.find((a) => a.id === agentId);
+              if (found) handleAgentSelect(found);
+            }}
+          />
+
           {/* Hero Section */}
           <section className="max-w-4xl space-y-6">
             <h1 className="text-[clamp(2rem,4vw,3.35rem)] font-extrabold leading-[1.1] tracking-tight">
@@ -1284,38 +1545,41 @@ const App: React.FC = () => {
           </section>
 
           {/* Custom Agents (Business / Team) */}
-          {customAgents.length > 0 && (
+          {visibleCustomAgents.length > 0 && (
             <section className="space-y-4">
               <h2 className="text-lg font-bold tracking-tight">{t.customAgentsTitle}</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {customAgents.map((agent) => (
-                  <div
-                    key={String(agent.id)}
-                    className={`rounded-xl border p-5 flex flex-col justify-between transition-colors ${
-                      isLight
-                        ? 'bg-white border-slate-200 hover:border-sky-500'
-                        : 'bg-slate-900/60 border-slate-800 hover:border-sky-500/70'
-                    }`}
-                  >
-                    <button onClick={() => handleAgentSelect(agent)} className="text-left flex-1">
-                      <div className="text-2xl mb-3">{agent.avatar_icon}</div>
-                      <h3 className="text-sm font-bold leading-snug">{agent.name}</h3>
-                      <p className={`text-xs mt-1.5 line-clamp-2 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                        {agent.description}
-                      </p>
-                    </button>
-                    <div className={`mt-4 pt-3 border-t flex items-center justify-between text-xs ${isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'}`}>
-                      <span>{agent.mermaid_template_type}</span>
-                      <button
-                        onClick={() => handleDeleteCustomAgent(String(agent.id))}
-                        className="hover:text-red-500 transition-colors"
-                        aria-label="Eliminar agente"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
+                {visibleCustomAgents.map((agent) => {
+                  const chosenTheme =
+                    agent.cardTheme || settings.customAgentThemes?.[String(agent.id)];
+                  const pastel = getAgentPastelTheme(agent.id, agent.category, chosenTheme);
+                  return (
+                    <div
+                      key={String(agent.id)}
+                      className={`rounded-xl border p-5 flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+                        isLight ? pastel.lightBg : pastel.darkBg
+                      }`}
+                    >
+                      <button onClick={() => handleAgentSelect(agent)} className="text-left flex-1">
+                        <div className="text-2xl mb-3">{agent.avatar_icon}</div>
+                        <h3 className="text-sm font-bold leading-snug">{agent.name}</h3>
+                        <p className={`text-xs mt-1.5 line-clamp-2 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                          {agent.description}
+                        </p>
                       </button>
+                      <div className={`mt-4 pt-3 border-t flex items-center justify-between text-xs ${isLight ? 'border-slate-900/10 text-slate-600' : 'border-white/10 text-slate-300'}`}>
+                        <span>{agent.mermaid_template_type}</span>
+                        <button
+                          onClick={() => handleDeleteCustomAgent(String(agent.id))}
+                          className="hover:text-red-500 transition-colors"
+                          aria-label="Eliminar agente"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -1335,67 +1599,89 @@ const App: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="space-y-12">
-              {filteredCategories.map((cat) => (
-                <section key={cat.id} className="space-y-5">
-                  <div className={`flex items-baseline justify-between border-b pb-3 ${isLight ? 'border-slate-200' : 'border-slate-800'}`}>
-                    <h2 className="text-xl font-bold tracking-tight">
-                      {CATEGORY_TRANSLATIONS[cat.name]?.[settings.language] || cat.name}
-                    </h2>
-                    <span className="text-xs text-slate-500 tabular-nums">
-                      {cat.agents.length}
-                    </span>
-                  </div>
+            <div className="space-y-10">
+              {filteredCategories.map((cat) => {
+                const catPastel = getPastelThemeById(undefined, cat.id);
+                return (
+                  <section
+                    key={cat.id}
+                    className={`rounded-2xl border p-5 sm:p-6 space-y-5 transition-colors ${
+                      isLight ? catPastel.lightBg : catPastel.darkBg
+                    }`}
+                  >
+                    <div className={`flex items-baseline justify-between border-b pb-3 ${isLight ? 'border-slate-900/10' : 'border-white/10'}`}>
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: catPastel.accentHex }}
+                          aria-hidden="true"
+                        />
+                        <h2 className="text-xl font-bold tracking-tight">
+                          {CATEGORY_TRANSLATIONS[cat.name]?.[settings.language] || cat.name}
+                        </h2>
+                      </div>
+                      <span className={`text-xs tabular-nums ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                        {cat.agents.length}
+                      </span>
+                    </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {cat.agents.map((agent) => {
-                      const free = isAgentFreeTier(agent);
-                      const locked = !canUseAllAgents && !free;
-                      const needsDisclaimer = Boolean(getAgentDisclaimerType(agent));
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                      {cat.agents.map((agent) => {
+                        const free = isAgentFreeTier(agent);
+                        const locked = !canUseAllAgents && !free;
+                        const needsDisclaimer = Boolean(getAgentDisclaimerType(agent));
+                        const agentPastel = getAgentPastelTheme(agent.id, cat.id);
 
-                      return (
-                        <button
-                          key={agent.id}
-                          onClick={() => handleAgentSelect(agent)}
-                          className={`group rounded-xl border p-5 text-left flex flex-col justify-between transition-colors duration-150 ${
-                            isLight
-                              ? 'bg-white border-slate-200 hover:border-sky-500'
-                              : 'bg-slate-900/50 border-slate-800 hover:border-sky-500/70'
-                          }`}
-                        >
-                          <div>
-                            <div className="flex items-start justify-between gap-2 mb-3">
-                              <span className="text-2xl leading-none">{agent.avatar_icon}</span>
-                              {locked && (
-                                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                              )}
-                              {!locked && needsDisclaimer && (
-                                <ShieldAlert className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />
-                              )}
+                        return (
+                          <button
+                            key={agent.id}
+                            onClick={() => handleAgentSelect(agent)}
+                            className={`group rounded-xl border p-5 text-left flex flex-col justify-between transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md hover:border-cyan-500/70 ${
+                              isLight ? agentPastel.lightBg : agentPastel.darkBg
+                            }`}
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2 mb-3">
+                                <span
+                                  className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl border ${
+                                    isLight
+                                      ? 'bg-white/75 border-black/5'
+                                      : 'bg-slate-950/45 border-white/10'
+                                  }`}
+                                >
+                                  {agent.avatar_icon}
+                                </span>
+                                {locked && (
+                                  <Lock className={`w-3.5 h-3.5 shrink-0 ${isLight ? 'text-slate-500' : 'text-slate-400'}`} />
+                                )}
+                                {!locked && needsDisclaimer && (
+                                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500/80 shrink-0" />
+                                )}
+                              </div>
+
+                              <h3 className={`text-sm font-bold leading-snug mb-1.5 group-hover:text-cyan-600 dark:group-hover:text-cyan-300 transition-colors`}>
+                                {agent.name}
+                              </h3>
+                              <p className={`text-xs leading-relaxed line-clamp-2 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+                                {agent.description}
+                              </p>
                             </div>
 
-                            <h3 className={`text-sm font-bold leading-snug mb-1.5 group-hover:text-sky-500 transition-colors`}>
-                              {agent.name}
-                            </h3>
-                            <p className={`text-xs leading-relaxed line-clamp-2 ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
-                              {agent.description}
-                            </p>
-                          </div>
-
-                          <div className={`mt-4 pt-3 border-t flex items-center justify-between gap-2 text-xs tabular-nums ${isLight ? 'border-slate-100 text-slate-500' : 'border-slate-800/80 text-slate-500'}`}>
-                            <span className="truncate">
-                              #{agent.id} · {agent.max_questions > 0 ? `${agent.max_questions} ${t.questions}` : t.freeChat}
-                            </span>
-                            <span className="font-mono truncate shrink-0">
-                              {agent.mermaid_template_type}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              ))}
+                            <div className={`mt-4 pt-3 border-t flex items-center justify-between gap-2 text-xs tabular-nums ${isLight ? 'border-slate-900/10 text-slate-600' : 'border-white/10 text-slate-300'}`}>
+                              <span className="truncate">
+                                #{agent.id} · {agent.max_questions > 0 ? `${agent.max_questions} ${t.questions}` : t.freeChat}
+                              </span>
+                              <span className="font-mono truncate shrink-0">
+                                {agent.mermaid_template_type}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
             </div>
           )}
 
@@ -1439,6 +1725,11 @@ const App: React.FC = () => {
         onUpdate={handleUpdateSettings}
         subscriptionTier={currentTier}
         onOpenPricing={() => setIsPricingOpen(true)}
+        onResetLocalCache={() => setSettings(DEFAULT_SETTINGS)}
+        // DEV_MODE_START (eliminar antes de monetizar)
+        devMode={devMode}
+        onToggleDevMode={handleToggleDevMode}
+        // DEV_MODE_END
       />
 
       <PricingModal
@@ -1508,6 +1799,115 @@ const App: React.FC = () => {
         onDeleteSession={handleDeleteSession}
         onSignIn={handleSignIn}
       />
+
+      {/* Nintendo Switch-style Fixed Bottom Dock + Draggable Floating Assistant (home screen) */}
+      {!selectedAgent && (
+        <>
+          <SwitchDock
+            language={settings.language}
+            isLight={isLight}
+            onVoiceMode={() => voiceAgent && handleAgentSelect(voiceAgent)}
+            onCreateAgent={() => {
+              if (!canCreateCustomAgents) {
+                showToast(t.customPlanNotice);
+                setIsPricingOpen(true);
+                return;
+              }
+              setIsCustomAgentOpen(true);
+            }}
+            onGeneralChat={() => generalAgent && handleAgentSelect(generalAgent)}
+            onPlans={() => setIsPricingOpen(true)}
+            onHistory={() => setIsHistoryOpen(true)}
+          />
+          <FloatingAssistant language={settings.language} isLight={isLight} />
+        </>
+      )}
+
+      {/* Firebase Auth Diagnostic Modal */}
+      {authError && (
+        <div className="fixed inset-0 z-[120] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+          <div
+            className={`w-full max-w-md rounded-2xl border p-6 space-y-4 shadow-2xl ${
+              isLight
+                ? 'bg-white border-amber-300 text-slate-900'
+                : 'bg-slate-900 border-amber-500/40 text-slate-100'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
+                <div>
+                  <h3 className="text-sm font-bold">
+                    {settings.language === 'en'
+                      ? 'Google Sign-In Diagnostic'
+                      : settings.language === 'zh'
+                        ? 'Google 登录诊断'
+                        : 'Diagnóstico de inicio de sesión con Google'}
+                  </h3>
+                  <p className="text-[11px] font-mono text-amber-500">{authError.code}</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setAuthError(null)}
+                className="p-1 opacity-70 hover:opacity-100"
+                aria-label="Cerrar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className={`text-xs leading-relaxed space-y-2.5 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
+              {authError.code === 'auth/unauthorized-domain' ? (
+                <>
+                  <p>
+                    {settings.language === 'en'
+                      ? 'This domain is not yet authorized in your Firebase project (rank-math-ainewsup). Add it in Firebase Console → Authentication → Settings → Authorized domains:'
+                      : 'Este dominio aún no está autorizado en tu proyecto Firebase (rank-math-ainewsup). Agrégalo en Firebase Console → Authentication → Settings → Authorized domains:'}
+                  </p>
+                  <div className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border font-mono text-[11px] ${isLight ? 'bg-slate-50 border-slate-300' : 'bg-slate-950 border-slate-700'}`}>
+                    <span className="truncate">{window.location.hostname}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(window.location.hostname).catch(() => {});
+                        setCopiedDomain(true);
+                        setTimeout(() => setCopiedDomain(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-600 text-white text-[11px] font-sans shrink-0 hover:bg-cyan-500"
+                    >
+                      {copiedDomain ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {copiedDomain ? 'OK' : 'Copiar'}
+                    </button>
+                  </div>
+                </>
+              ) : authError.code === 'auth/popup-blocked' ? (
+                <p>
+                  {settings.language === 'en'
+                    ? 'Your browser or preview iframe blocked the Google popup. Allow popups for this site or open the app in a separate browser tab.'
+                    : 'El navegador o el iframe de vista previa bloqueó la ventana emergente de Google. Permite ventanas emergentes o abre la app en una pestaña nueva.'}
+                </p>
+              ) : authError.code === 'auth/operation-not-allowed' ? (
+                <p>
+                  {settings.language === 'en'
+                    ? 'Google Sign-In is disabled in Firebase Console. Enable it under Authentication → Sign-in method → Google in project rank-math-ainewsup.'
+                    : 'El método de acceso con Google está deshabilitado en Firebase Console. Actívalo en Authentication → Sign-in method → Google en el proyecto rank-math-ainewsup.'}
+                </p>
+              ) : (
+                <p>{authError.message}</p>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                onClick={() => setAuthError(null)}
+                className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
+              >
+                {settings.language === 'en' ? 'Close' : 'Entendido'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
